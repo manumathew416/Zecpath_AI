@@ -15,6 +15,20 @@ from .responses import error_payload
 
 logger = logging.getLogger("api.errors")
 
+
+class BadRequestError(exceptions.APIException):
+    """A rule of the business was broken (not a field error). Answers 400."""
+    status_code = 400
+    default_detail = "Bad request."
+    default_code = "bad_request"
+
+
+class ConflictError(exceptions.APIException):
+    """The request clashes with the current state (for example a duplicate). Answers 409."""
+    status_code = 409
+    default_detail = "Conflict."
+    default_code = "conflict"
+
 SERVER_ERROR_MESSAGE = "Something went wrong on our side. Please try again later."
 
 

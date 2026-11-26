@@ -1,10 +1,14 @@
 import re
 
-from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+import logging
 
+from . import services
 from .models import Role, User
+
+logger = logging.getLogger("security")
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -33,12 +37,14 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("This phone number is already registered.")
         return value
 
-    def validate_password(self, value):
-        validate_password(value)      # Django's built-in strength rules
-        return value
+    def validate(self, attrs):
+        # needs the email too, so it checks "password too similar to the email"
+        services.check_password_strength(
+            attrs["password"], email=attrs.get("email", ""), phone=attrs.get("phone", ""))
+        return attrs
 
     def create(self, validated_data):
-        return User.objects.create_user(**validated_data)
+        return services.register_user(validated_data)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -47,20 +53,27 @@ class UserSerializer(serializers.ModelSerializer):
         fields = ["id", "email", "phone", "role", "is_verified", "created_at"]
 
 
+class ActiveStatusSerializer(serializers.Serializer):
+    """Body of the block/unblock request. is_active is REQUIRED and must be a real
+    boolean (true/false, also "true"/"false" from a form). A missing value no
+    longer means "unblock"."""
+    is_active = serializers.BooleanField()
+
+
 class LoginSerializer(TokenObtainPairSerializer):
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
         token["email"] = user.email
-        token["role"] = user.role          # the role travels inside the token
-        return token
+        token["role"] = user.role          # for the frontend. The server never trusts it:
+        return token                       # the role is always read from the database.
 
     def validate(self, attrs):
-        # emails are stored in lower case, so Manu@x.com and manu@x.com are the same login
-        email = (attrs.get("email") or "").strip()
-        match = User.objects.filter(email__iexact=email).first()
-        if match:
-            attrs["email"] = match.email
-        data = super().validate(attrs)
+        attrs["email"] = services.resolve_login_email(attrs.get("email"))
+        try:
+            data = super().validate(attrs)
+        except AuthenticationFailed:
+            logger.warning("login failed: email=%s", attrs["email"])
+            raise
         data["user"] = UserSerializer(self.user).data
         return data

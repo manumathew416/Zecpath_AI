@@ -1,16 +1,14 @@
 from django.shortcuts import get_object_or_404
-from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status
-from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.exceptions import NotFound
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.resume_views import serve_resume
+from apps.accounts.resume_services import serve_resume
 from apps.core.permissions import IsCandidate, IsEmployer
 from apps.jobs.models import Job
 
+from . import services
 from .filters import ApplicationFilter
 from .models import Application
 from .serializers import (
@@ -22,15 +20,7 @@ class ApplyView(APIView):
     permission_classes = [IsCandidate]
 
     def post(self, request, job_id):
-        job = get_object_or_404(Job, pk=job_id, status=Job.Status.OPEN,
-                                employer__is_deleted=False)
-        candidate = request.user.candidate_profile
-        if candidate.is_deleted:
-            raise PermissionDenied("Your candidate profile is deactivated.")
-        application, created = Application.objects.get_or_create(job=job, candidate=candidate)
-        if not created:
-            return Response({"detail": "You have already applied to this job."},
-                            status=status.HTTP_400_BAD_REQUEST)
+        application = services.apply_to_job(request.user, job_id)
         return Response(ApplicationSerializer(application).data, status=status.HTTP_201_CREATED)
 
 
@@ -43,7 +33,6 @@ class MyApplicationsView(generics.ListAPIView):
     """
     serializer_class = ApplicationSerializer
     permission_classes = [IsCandidate]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_class = ApplicationFilter
     search_fields = ["job__title", "job__location", "job__employer__company_name"]
     ordering_fields = ["applied_at", "status"]
@@ -66,7 +55,6 @@ class JobApplicantsView(generics.ListAPIView):
     """
     serializer_class = ApplicantSerializer
     permission_classes = [IsEmployer]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_class = ApplicationFilter
     search_fields = ["candidate__skills", "candidate__location", "candidate__user__email"]
     ordering_fields = ["ats_score", "applied_at", "status"]
@@ -89,6 +77,7 @@ class ApplicationStatusView(generics.UpdateAPIView):
 
     def get_queryset(self):
         return Application.objects.filter(job__employer=self.request.user.employer_profile)
+
 
 class ApplicationResumeView(APIView):
     """An employer can download the resume only of someone who applied to

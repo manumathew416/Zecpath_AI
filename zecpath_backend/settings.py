@@ -152,6 +152,7 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.UserRateThrottle",
    ),
     "DEFAULT_THROTTLE_RATES": {"anon": "60/min", "user": "200/min", "login": "5/min", "register": "10/hour"},
+    "NUM_PROXIES": config("NUM_PROXIES", default=0, cast=int),
     "EXCEPTION_HANDLER": "apps.core.exceptions.custom_exception_handler",
     "DEFAULT_RENDERER_CLASSES": ("apps.core.renderers.StandardJSONRenderer",
     ),
@@ -181,3 +182,16 @@ LOGGING = {
        "handlers": {"console": {"class": "logging.StreamHandler"}},
        "loggers": {"security": {"handlers": ["console"], "level": "WARNING"}},
    }
+
+X_FRAME_OPTIONS = "DENY"
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+
+HTTPS_ENABLED = config("HTTPS_ENABLED", default=False, cast=bool)
+if HTTPS_ENABLED:
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = config("SECURE_HSTS_SECONDS", default=31536000, cast=int)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True

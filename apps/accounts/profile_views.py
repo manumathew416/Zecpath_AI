@@ -1,18 +1,17 @@
 from django.shortcuts import get_object_or_404
-from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, status
-from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import IsAdmin, IsCandidate, IsEmployer
 
+from . import profile_services
 from .filters import CandidateFilter, EmployerFilter
 from .models import Candidate, Employer
-from .search_serializers import CandidateSearchSerializer
 from .profile_serializers import (
     AdminCandidateSerializer, AdminEmployerSerializer,
     CandidateProfileSerializer, EmployerProfileSerializer)
+from .search_serializers import CandidateSearchSerializer
 
 
 # =====================================================================
@@ -24,40 +23,16 @@ class OwnProfileView(APIView):
     model = None
     serializer_class = None
 
-    def get_profile(self, request):
-        return self.model.objects.filter(user=request.user).first()
-
-    def get_active_profile(self, request):
-        profile = self.get_profile(request)
-        if profile is None or profile.is_deleted:
-            return None
-        return profile
-
-    @staticmethod
-    def not_found():
-        return Response({"detail": "Profile not found."}, status=status.HTTP_404_NOT_FOUND)
-
     # VIEW
     def get(self, request):
-        profile = self.get_active_profile(request)
-        if profile is None:
-            return self.not_found()
+        profile = profile_services.get_active_profile(self.model, request.user)
         return Response(self.serializer_class(profile).data)
 
     # CREATE  (also completes the blank profile made at signup, or
     #          restores a profile the user deleted earlier)
     def post(self, request):
-        profile = self.get_profile(request)
-
-        if profile is not None and profile.is_deleted:
-            if profile.deleted_by_id not in (None, request.user.id):
-                return Response(
-                    {"detail": "This profile was deactivated by an administrator."},
-                    status=status.HTTP_403_FORBIDDEN)
-        elif profile is not None and profile.is_complete:
-            return Response(
-                {"detail": "Profile already exists. Use PATCH to update it."},
-                status=status.HTTP_400_BAD_REQUEST)
+        profile = profile_services.get_profile(self.model, request.user)
+        profile_services.check_can_create(profile, request.user)
 
         serializer = self.serializer_class(profile, data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -77,9 +52,7 @@ class OwnProfileView(APIView):
         return self.update(request, partial=True)
 
     def update(self, request, partial):
-        profile = self.get_active_profile(request)
-        if profile is None:
-            return self.not_found()
+        profile = profile_services.get_active_profile(self.model, request.user)
         serializer = self.serializer_class(profile, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -87,9 +60,7 @@ class OwnProfileView(APIView):
 
     # SOFT DELETE
     def delete(self, request):
-        profile = self.get_active_profile(request)
-        if profile is None:
-            return self.not_found()
+        profile = profile_services.get_active_profile(self.model, request.user)
         profile.soft_delete(by=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -117,7 +88,6 @@ class AdminProfileListView(generics.ListAPIView):
     Plus the filters, ?search= and ?ordering= set on each subclass below.
     """
     permission_classes = [IsAdmin]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     model = None
     heavy_fields = ()          # big columns that the list does not show
 
@@ -205,7 +175,6 @@ class CandidateSearchView(generics.ListAPIView):
     """
     serializer_class = CandidateSearchSerializer
     permission_classes = [IsEmployer]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_class = CandidateFilter
     search_fields = ["skills", "education", "location"]
     ordering_fields = ["experience_years", "updated_at"]

@@ -1,8 +1,8 @@
-from django_filters.rest_framework import DjangoFilterBackend
 from django.db.models import Count
+from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.filters import OrderingFilter, SearchFilter
+from rest_framework.filters import SearchFilter
 from rest_framework.permissions import IsAuthenticated
 
 from apps.core.pagination import FeedCursorPagination
@@ -10,6 +10,7 @@ from apps.core.permissions import IsAdmin, IsEmployer, IsJobOwner
 
 from .filters import EmployerJobFilter, JobFilter
 from .models import Job
+from .selectors import jobs_visible_to, public_jobs
 from .serializers import EmployerJobSerializer, JobSerializer
 
 
@@ -25,7 +26,6 @@ class JobListView(generics.ListAPIView):
     """
     serializer_class = JobSerializer
     permission_classes = [IsAuthenticated]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_class = JobFilter
     search_fields = ["title", "description", "skills_required", "location",
                      "employer__company_name"]
@@ -33,11 +33,7 @@ class JobListView(generics.ListAPIView):
     ordering = ["-posted_at", "-id"]            # "-id" keeps pages stable when dates tie
 
     def get_queryset(self):
-        # jobs of a deactivated (soft-deleted) employer are not shown.
-        # select_related: the company name comes in the same query (no N+1).
-        return (Job.objects
-                .filter(status=Job.Status.OPEN, employer__is_deleted=False)
-                .select_related("employer"))
+        return public_jobs()          # one rule for "who sees what" (selectors.py)
 
 
 class JobFeedView(JobListView):
@@ -68,10 +64,7 @@ class JobDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated, IsJobOwner]
 
     def get_queryset(self):
-        qs = Job.objects.select_related("employer")
-        if self.request.user.role != "admin":        # admin still sees everything
-            qs = qs.filter(employer__is_deleted=False)
-        return qs
+        return jobs_visible_to(self.request.user)
 
 
 class EmployerJobListView(generics.ListAPIView):
@@ -81,7 +74,6 @@ class EmployerJobListView(generics.ListAPIView):
     """
     serializer_class = EmployerJobSerializer
     permission_classes = [IsEmployer]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_class = EmployerJobFilter
     search_fields = ["title", "description", "skills_required", "location"]
     ordering_fields = ["posted_at", "title", "min_experience", "applications_count"]
