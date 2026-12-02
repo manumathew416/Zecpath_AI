@@ -170,11 +170,11 @@ class EmployerProfileTests(ProfileBase):
         self.assertEqual(self.client.delete(self.url).status_code, 204)
         self.assertEqual(self.client.get(self.url).status_code, 404)
         r = self.client.post(reverse("job-create"),
-                             {"title": "x", "description": "d", "location": "k"})
+                             {"title": "QA Engineer", "description": "Test web apps and write automated tests.", "location": "Kochi", "skills_required": "Selenium, Python"}, format="json")
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.client.post(self.url, self.emp_data, format="json").status_code, 201)
         r = self.client.post(reverse("job-create"),
-                             {"title": "x", "description": "d", "location": "k"})
+                             {"title": "QA Engineer", "description": "Test web apps and write automated tests.", "location": "Kochi", "skills_required": "Selenium, Python"}, format="json")
         self.assertEqual(r.status_code, 201)
 
 

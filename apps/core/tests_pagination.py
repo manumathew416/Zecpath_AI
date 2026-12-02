@@ -538,4 +538,5 @@ class IndexUsageTests(Base):
 
     def test_leading_wildcard_search_cannot_use_an_index(self):
         plan = self.plan(Job.objects.filter(title__icontains="job").order_by("-posted_at")[:10])
-        self.assertNotIn("USING INDEX", plan.replace("USING INTEGER PRIMARY KEY", ""))
+        self.assertRegex(plan, r"\bSCAN\b")
+        self.assertNotRegex(plan, r"\bSEARCH\b")

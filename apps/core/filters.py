@@ -52,5 +52,5 @@ class RangeCheckedFilterSet(django_filters.FilterSet):
         for low, high in self.range_pairs:
             a, b = data.get(low), data.get(high)
             if a is not None and b is not None and a > b:
-                raise ValidationError({high: [f"Must not be earlier than {low}."]})
+                raise ValidationError({high: [f"Must not be less than {low}."]})
         return super().filter_queryset(queryset)

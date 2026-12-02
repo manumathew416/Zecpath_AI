@@ -46,8 +46,10 @@ class RBACTests(APITestCase):
     def test_employer_can_post_job_and_owns_it(self):
         self.login(self.emp1)
         r = self.client.post(reverse("job-create"),
-                             {"title": "QA", "description": "d", "location": "Kochi",
-                              "employer": self.emp2.employer_profile.pk})   # attempt to spoof owner
+                             {"title": "QA Engineer", "description": "Test web apps and write automated tests.",
+                              "location": "Kochi", "skills_required": "Selenium, Python",
+                              "employer": self.emp2.employer_profile.pk},   # attempt to spoof owner
+                             format="json")
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["employer"], self.emp1.employer_profile.pk)   # spoof ignored
 
@@ -66,7 +68,7 @@ class RBACTests(APITestCase):
 
     def test_owner_can_edit_own_job(self):
         self.login(self.emp1)
-        r = self.client.patch(reverse("job-detail", args=[self.job.pk]), {"status": "closed"})
+        r = self.client.patch(reverse("job-detail", args=[self.job.pk]), {"location": "Kochi"})
         self.assertEqual(r.status_code, 200)
 
     # ---- candidate rules ----

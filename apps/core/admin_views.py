@@ -8,6 +8,9 @@ from apps.accounts.filters import UserFilter
 from apps.accounts.models import User
 from apps.accounts.serializers import ActiveStatusSerializer, UserSerializer
 from apps.core.permissions import IsAdmin
+from apps.jobs import services as job_services
+from apps.jobs.models import Job
+from apps.jobs.serializers import FeatureJobSerializer, JobSerializer
 
 
 class AdminUserListView(generics.ListAPIView):
@@ -37,3 +40,20 @@ class AdminUserActiveView(APIView):
         user = get_object_or_404(User, pk=pk)
         services.set_user_active(request.user, user, body.validated_data["is_active"])
         return Response({"id": user.pk, "is_active": user.is_active})
+
+
+class AdminJobFeaturedView(APIView):
+    """Admin promotes a job or stops promoting it (Day 17).
+
+    PATCH /api/admin/jobs/<id>/featured/
+    Body  {"is_featured": true, "days": 30}   |   {"is_featured": false}
+    """
+    permission_classes = [IsAdmin]
+
+    def patch(self, request, pk):
+        body = FeatureJobSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        job = get_object_or_404(Job.objects.select_related("employer"), pk=pk)
+        job_services.set_job_featured(request.user, job, body.validated_data["is_featured"],
+                                      body.validated_data["days"])
+        return Response(JobSerializer(job, context={"request": request}).data)
