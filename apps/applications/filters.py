@@ -8,6 +8,7 @@ from .models import Application
 
 class ApplicationFilter(RangeCheckedFilterSet):
     status = django_filters.ChoiceFilter(choices=Application.Status.choices)
+    job = django_filters.NumberFilter(field_name="job_id")
     min_score = django_filters.NumberFilter(field_name="ats_score", lookup_expr="gte")
     max_score = django_filters.NumberFilter(field_name="ats_score", lookup_expr="lte")
     applied_after = DateAfterFilter(field_name="applied_at")
@@ -17,4 +18,4 @@ class ApplicationFilter(RangeCheckedFilterSet):
 
     class Meta:
         model = Application
-        fields = ["status"]
+        fields = ["status", "job"]

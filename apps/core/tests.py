@@ -2,16 +2,31 @@
 
 Run with:  python manage.py test apps.core
 """
+import shutil
+import tempfile
+
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import Role, User
+from apps.accounts.tests_resume import make_pdf
 from apps.applications.models import Application
 from apps.jobs.models import Job
 
 
+TEMP_MEDIA = tempfile.mkdtemp(prefix="zecpath_rbac_media_")
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA)
 class RBACTests(APITestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(TEMP_MEDIA, ignore_errors=True)
+
     def setUp(self):
         cache.clear()   # reset rate-limit counters between tests
         self.pw = "Str0ng#Pass99"
@@ -30,6 +45,12 @@ class RBACTests(APITestCase):
 
     def anon(self):
         self.client.credentials()
+
+    def give_resume(self):
+        """Day 18: a candidate must have a resume before applying."""
+        upload = SimpleUploadedFile("cv.pdf", make_pdf(), content_type="application/pdf")
+        r = self.client.post(reverse("candidate-resume"), {"resume": upload}, format="multipart")
+        self.assertEqual(r.status_code, 201, r.content)
 
     # ---- no token ----
     def test_no_token_is_401_everywhere(self):
@@ -74,6 +95,7 @@ class RBACTests(APITestCase):
     # ---- candidate rules ----
     def test_candidate_can_apply_once(self):
         self.login(self.cand)
+        self.give_resume()
         url = reverse("apply", args=[self.job.pk])
         self.assertEqual(self.client.post(url).status_code, 201)
         self.assertEqual(self.client.post(url).status_code, 400)   # duplicate
@@ -109,6 +131,7 @@ class RBACTests(APITestCase):
 
     def test_candidate_cannot_set_own_status_or_score(self):
         self.login(self.cand)
+        self.give_resume()
         self.client.post(reverse("apply", args=[self.job.pk]), {"status": "hired", "ats_score": 99})
         app = Application.objects.get()
         self.assertEqual(app.status, "applied")

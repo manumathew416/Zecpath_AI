@@ -1,5 +1,6 @@
 """Day 16 - Job model and employer job APIs.
 
+Run with:  python manage.py test apps.jobs
 Covers: the Job model, create / edit / activate / deactivate, validation,
 "only employers" and "only the owner" security, and the list filters.
 """
@@ -408,7 +409,11 @@ class StatusTests(Base):
         self.assertIsNone(d["closed_at"])
         self.login(self.cand)
         self.assertIn(self.job.pk, self.public_ids())
-        self.assertEqual(self.client.post(reverse("apply", args=[self.job.pk])).status_code, 201)
+        # the job is open for applications again: the candidate gets past the job check and
+        # is stopped only by the Day 18 rule "upload a resume first" (404 would mean hidden)
+        r = self.client.post(reverse("apply", args=[self.job.pk]))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["error_code"], "resume_required")
 
     def test_doing_it_twice_is_harmless(self):
         self.login(self.emp1)
