@@ -5,6 +5,7 @@ Uploaded files go to a temporary folder that is deleted afterwards.
 """
 import os
 import shutil
+from datetime import timedelta
 import tempfile
 from unittest import mock
 
@@ -13,6 +14,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.db.models.query import QuerySet
 from django.test import override_settings
+from django.utils import timezone
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
 from django.urls import reverse
@@ -25,6 +27,10 @@ from apps.jobs.models import Job
 from .models import Application, ApplicationEvent
 
 TEMP_MEDIA = tempfile.mkdtemp(prefix="zecpath_app_media_")
+
+
+def future(days=3):
+    return (timezone.now() + timedelta(days=days)).isoformat()
 
 
 def pdf_upload(marker=b"A", name="My CV.pdf"):
@@ -177,7 +183,7 @@ class ApplyTests(ApplicationBase):
 
     def test_client_cannot_set_status_score_or_resume_details(self):
         self.ready_candidate()
-        r = self.apply(status="hired", ats_score=99, resume_original_name="evil.exe",
+        r = self.apply(status="selected", ats_score=99, resume_original_name="evil.exe",
                        resume_hash="x" * 64, candidate=self.cand2.candidate_profile.pk)
         self.assertEqual(r.status_code, 201)
         app = Application.objects.get()
@@ -314,7 +320,8 @@ class TrackingTests(ApplicationBase):
         rows = body(r)
         self.assertEqual([(h["from_status"], h["to_status"]) for h in rows], [("", "applied"), ("applied", "shortlisted")])
         self.assertEqual(rows[1]["changed_by_role"], "employer")
-        self.assertEqual(rows[1]["note"], "Good CV")
+        self.assertEqual(rows[1]["note"], "")            # an employer's note is internal
+        self.assertEqual(rows[1]["action"], "shortlist")
 
     def test_summary_counts_per_status(self):
         self.ready_candidate()
@@ -327,7 +334,7 @@ class TrackingTests(ApplicationBase):
         self.assertEqual(data["total"], 2)
         self.assertEqual(data["by_status"]["applied"], 1)
         self.assertEqual(data["by_status"]["rejected"], 1)
-        self.assertEqual(data["by_status"]["hired"], 0)
+        self.assertEqual(data["by_status"]["selected"], 0)
 
     def test_ownership_other_candidates_cannot_see_or_withdraw(self):
         app = self.applied()
@@ -366,16 +373,16 @@ class WithdrawTests(ApplicationBase):
         app = self.applied()
         url = reverse("my-application-withdraw", args=[app.pk])
         self.client.post(url)
-        self.assertEqual(self.client.post(url).status_code, 400)
+        self.assertEqual(self.client.post(url).status_code, 409)       # locked stage
         self.assertEqual(self.apply().status_code, 400)               # still a duplicate
         self.assertEqual(Application.objects.count(), 1)
 
-    def test_hired_application_cannot_be_withdrawn(self):
+    def test_selected_application_cannot_be_withdrawn(self):
         app = self.applied()
-        Application.objects.filter(pk=app.pk).update(status="hired")
+        Application.objects.filter(pk=app.pk).update(status="selected")
         r = self.client.post(reverse("my-application-withdraw", args=[app.pk]))
         self.assertEqual(r.status_code, 409)
-        self.assertEqual(Application.objects.get().status, "hired")
+        self.assertEqual(Application.objects.get().status, "selected")
 
     def test_employer_cannot_move_a_withdrawn_application(self):
         app = self.applied()
@@ -393,28 +400,32 @@ class EmployerPipelineTests(ApplicationBase):
         self.url = reverse("application-status", args=[self.app.pk])
 
     def move(self, status, **extra):
+        if status == "interview_scheduled":
+            extra.setdefault("interview_at", future(3))
+        if status == "rejected":
+            extra.setdefault("reason", "Not enough experience")
         return self.client.patch(self.url, {"status": status, **extra}, format="json")
 
     def test_full_pipeline_writes_one_history_row_per_step(self):
-        for step in ("shortlisted", "interview", "hired"):
+        for step in ("shortlisted", "interview_scheduled", "selected"):
             r = self.move(step)
             self.assertEqual(r.status_code, 200, r.content)
         self.app.refresh_from_db()
-        self.assertEqual(self.app.status, "hired")
+        self.assertEqual(self.app.status, "selected")
         self.assertEqual([h.to_status for h in self.app.history.all()],
-                         ["applied", "shortlisted", "interview", "hired"])
+                         ["applied", "shortlisted", "interview_scheduled", "selected"])
         self.assertTrue(all(h.changed_by == self.emp1 for h in self.app.history.all()[1:]))
 
     def test_steps_cannot_be_skipped(self):
-        self.assertEqual(self.move("hired").status_code, 409)
-        self.assertEqual(self.move("interview").status_code, 409)
+        self.assertEqual(self.move("selected").status_code, 409)
+        self.assertEqual(self.move("interview_scheduled").status_code, 409)
         self.app.refresh_from_db()
         self.assertEqual(self.app.status, "applied")
         self.assertEqual(self.app.history.count(), 1)
 
     def test_final_states_cannot_change(self):
         self.move("rejected")
-        for step in ("shortlisted", "hired"):
+        for step in ("shortlisted", "selected"):
             self.assertEqual(self.move(step).status_code, 409)
 
     def test_same_status_is_a_400(self):
@@ -428,7 +439,7 @@ class EmployerPipelineTests(ApplicationBase):
         self.assertEqual(self.client.patch(self.url, {}, format="json").status_code, 400)
 
     def test_failed_change_leaves_no_history(self):
-        self.move("hired")
+        self.move("selected")
         self.assertEqual(self.app.history.count(), 1)
 
     def test_other_employer_gets_404(self):

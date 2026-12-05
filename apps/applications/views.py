@@ -13,13 +13,24 @@ from apps.accounts.resume_utils import ALLOWED_TYPES
 from apps.core.permissions import IsCandidate, IsEmployer
 from apps.jobs.models import Job
 
+from rest_framework.throttling import BaseThrottle
+
+from apps.core.permissions import IsAdmin
+
 from . import services
-from .filters import ApplicationFilter
-from .models import Application
+from . import workflow as wf
+from .filters import ApplicationEventFilter, ApplicationFilter
+from .models import Application, ApplicationEvent
 from .serializers import (
-    ApplicantSerializer, ApplicationDetailSerializer, ApplicationEventSerializer,
-    ApplicationSerializer, ApplicationStatusSerializer, ApplySerializer,
-    EmployerApplicationDetailSerializer)
+    AdminEventSerializer, ApplicantSerializer, ApplicationDetailSerializer,
+    ApplicationEventSerializer, ApplicationSerializer, ApplicationStatusSerializer,
+    ApplySerializer, EmployerApplicationDetailSerializer, EmployerEventSerializer,
+    RejectSerializer, ScheduleInterviewSerializer, StageRequestSerializer)
+
+
+def client_ip(request):
+    """Caller's address for the audit log (honours NUM_PROXIES, like the throttles)."""
+    return BaseThrottle().get_ident(request) or None
 
 
 def _download(application):
@@ -51,7 +62,7 @@ class ApplyView(APIView):
         body = ApplySerializer(data=request.data)
         body.is_valid(raise_exception=True)
         application = services.apply_to_job(
-            request.user, job_id, body.validated_data["cover_note"])
+            request.user, job_id, body.validated_data["cover_note"], ip=client_ip(request))
         return Response(ApplicationDetailSerializer(application).data,
                         status=status.HTTP_201_CREATED)
 
@@ -103,7 +114,8 @@ class MyApplicationWithdrawView(CandidateApplicationMixin, APIView):
     def post(self, request, pk):
         application = get_object_or_404(self.get_queryset(), pk=pk)
         application = services.withdraw(application, request.user,
-                                        note=str(request.data.get("note", ""))[:500])
+                                        note=str(request.data.get("note", ""))[:500],
+                                        ip=client_ip(request))
         return Response(ApplicationSerializer(application).data)
 
 
@@ -167,18 +179,138 @@ class EmployerApplicationDetailView(EmployerApplicationMixin, generics.RetrieveA
         return super().get_queryset().prefetch_related("history__changed_by")
 
 
-class ApplicationStatusView(EmployerApplicationMixin, APIView):
-    """PATCH: shortlist, move to interview, reject or hire. Every change is written to the history."""
+class StageActionView(EmployerApplicationMixin, APIView):
+    """Base of the employer actions. A subclass sets the target stage and the body serializer;
+    all rules (locked stage, transitions, required details) are in services.change_status."""
+    to_status = None
+    serializer_class = StageRequestSerializer
+
+    def extra(self, data):
+        """Extra keyword arguments for the service, taken from the validated body."""
+        return {}
+
+    def post(self, request, pk):
+        application = get_object_or_404(self.get_queryset(), pk=pk)
+        body = self.serializer_class(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        application = services.change_status(
+            application, self.to_status, request.user, ip=client_ip(request),
+            note=data.get("note", ""), expected_status=data.get("expected_status"),
+            **self.extra(data))
+        return Response(_employer_detail(application))
+
+
+def _employer_detail(application):
+    application = (Application.objects.select_related("candidate__user", "job")
+                   .prefetch_related("history__changed_by").get(pk=application.pk))
+    return EmployerApplicationDetailSerializer(application).data
+
+
+class ShortlistView(StageActionView):
+    """POST /api/employer/applications/<id>/shortlist/"""
+    to_status = wf.SHORTLISTED
+
+
+class RejectView(StageActionView):
+    """POST /api/employer/applications/<id>/reject/   body: {"reason": "..."} (required)"""
+    to_status = wf.REJECTED
+    serializer_class = RejectSerializer
+
+    def extra(self, data):
+        return {"reason": data["reason"]}
+
+
+class SelectView(StageActionView):
+    """POST /api/employer/applications/<id>/select/"""
+    to_status = wf.SELECTED
+
+
+class ScheduleInterviewView(StageActionView):
+    """POST /api/employer/applications/<id>/schedule-interview/
+    First call moves shortlisted -> interview_scheduled. Calling it again on an application that
+    already has an interview reschedules it (the stage stays the same, the change is logged)."""
+    to_status = wf.INTERVIEW_SCHEDULED
+    serializer_class = ScheduleInterviewSerializer
+
+    def extra(self, data):
+        return {"interview_at": data["interview_at"], "interview_mode": data["interview_mode"],
+                "interview_details": data["interview_details"]}
+
+    def post(self, request, pk):
+        application = get_object_or_404(self.get_queryset(), pk=pk)
+        if application.status != wf.INTERVIEW_SCHEDULED:
+            return super().post(request, pk)
+        body = self.serializer_class(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        application = services.reschedule_interview(
+            application, request.user, ip=client_ip(request), note=data["note"],
+            expected_status=data.get("expected_status"), **self.extra(data))
+        return Response(_employer_detail(application))
+
+
+class ApplicationStatusView(StageActionView):
+    """PATCH /api/employer/applications/<id>/status/ - 'move between stages' in one endpoint.
+    The same rules as the shortcut endpoints above apply."""
 
     def patch(self, request, pk):
         application = get_object_or_404(self.get_queryset(), pk=pk)
         body = ApplicationStatusSerializer(data=request.data)
         body.is_valid(raise_exception=True)
+        d = body.validated_data
         application = services.change_status(
-            application, body.validated_data["status"], request.user,
-            note=body.validated_data["note"])
+            application, d["status"], request.user, ip=client_ip(request), note=d["note"],
+            reason=d["reason"], interview_at=d["interview_at"], interview_mode=d["interview_mode"],
+            interview_details=d["interview_details"], expected_status=d.get("expected_status"))
         return Response({"id": application.pk, "status": application.status,
                          "status_updated_at": application.status_updated_at})
+
+    def post(self, request, pk):          # the generic URL is PATCH only
+        from rest_framework.exceptions import MethodNotAllowed
+        raise MethodNotAllowed("POST")
+
+
+class ApplicationTransitionsView(EmployerApplicationMixin, APIView):
+    """GET /api/employer/applications/<id>/transitions/ - what can happen next, and what each move needs."""
+
+    def get(self, request, pk):
+        application = get_object_or_404(self.get_queryset(), pk=pk)
+        allowed = wf.allowed_next(application.status, "employer")
+        return Response({
+            "status": application.status,
+            "is_locked": wf.is_locked(application.status),
+            "allowed_next": allowed,
+            "requires": {s: list(wf.REQUIRED_FOR_STAGE.get(s, ())) for s in allowed},
+            "can_reschedule_interview": application.status == wf.INTERVIEW_SCHEDULED,
+        })
+
+
+class JobPipelineView(APIView):
+    """GET /api/employer/jobs/<job_id>/pipeline/ - how many applicants are in each stage."""
+    permission_classes = [IsEmployer]
+
+    def get(self, request, job_id):
+        job = get_object_or_404(Job, pk=job_id, employer=request.user.employer_profile)
+        rows = (job.applications.filter(candidate__is_deleted=False)
+                .order_by().values("status").annotate(n=Count("id")))
+        counts = {s: 0 for s, _ in Application.Status.choices}
+        counts.update({row["status"]: row["n"] for row in rows})
+        return Response({"job": job.pk, "total": sum(counts.values()), "by_status": counts})
+
+
+class AdminApplicationEventsView(generics.ListAPIView):
+    """Admin audit log of every action on every application (newest first).
+    Filters: application, job, changed_by, action, to_status, from_date, to_date."""
+    permission_classes = [IsAdmin]
+    serializer_class = AdminEventSerializer
+    filterset_class = ApplicationEventFilter
+    ordering = ["-created_at", "-id"]
+    ordering_fields = ["created_at", "id"]
+    search_fields = []
+
+    def get_queryset(self):
+        return ApplicationEvent.objects.select_related("changed_by", "application")
 
 
 class ApplicationResumeView(EmployerApplicationMixin, APIView):

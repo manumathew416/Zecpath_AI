@@ -15,5 +15,13 @@ urlpatterns = [
     path("employer/jobs/<int:job_id>/applicants/", views.JobApplicantsView.as_view(), name="job-applicants"),
     path("employer/applications/<int:pk>/", views.EmployerApplicationDetailView.as_view(), name="application-detail"),
     path("employer/applications/<int:pk>/status/", views.ApplicationStatusView.as_view(), name="application-status"),
+    path("employer/applications/<int:pk>/shortlist/", views.ShortlistView.as_view(), name="application-shortlist"),
+    path("employer/applications/<int:pk>/reject/", views.RejectView.as_view(), name="application-reject"),
+    path("employer/applications/<int:pk>/schedule-interview/", views.ScheduleInterviewView.as_view(), name="application-schedule-interview"),
+    path("employer/applications/<int:pk>/select/", views.SelectView.as_view(), name="application-select"),
+    path("employer/applications/<int:pk>/transitions/", views.ApplicationTransitionsView.as_view(), name="application-transitions"),
+    path("employer/jobs/<int:job_id>/pipeline/", views.JobPipelineView.as_view(), name="job-pipeline"),
+    # admin audit log
+    path("admin/application-events/", views.AdminApplicationEventsView.as_view(), name="admin-application-events"),
     path("employer/applications/<int:pk>/resume/", views.ApplicationResumeView.as_view(), name="application-resume"),
 ]

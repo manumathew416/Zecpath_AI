@@ -20,34 +20,40 @@ def snapshot_upload_path(instance, filename):
 
 
 class Application(models.Model):
+    # The rules (which stage may follow which) live in workflow.py.
     class Status(models.TextChoices):
         APPLIED = "applied", "Applied"
         SHORTLISTED = "shortlisted", "Shortlisted"
+        INTERVIEW_SCHEDULED = "interview_scheduled", "Interview scheduled"
         REJECTED = "rejected", "Rejected"
-        INTERVIEW = "interview", "Interview"
-        HIRED = "hired", "Hired"
+        SELECTED = "selected", "Selected"
         WITHDRAWN = "withdrawn", "Withdrawn"
 
-    # Who may move an application where. Hired, rejected and withdrawn are final.
-    TRANSITIONS = {
-        "applied": ("shortlisted", "rejected", "withdrawn"),
-        "shortlisted": ("interview", "rejected", "withdrawn"),
-        "interview": ("hired", "rejected", "withdrawn"),
-        "hired": (),
-        "rejected": (),
-        "withdrawn": (),
-    }
-    EMPLOYER_STATUSES = ("shortlisted", "interview", "rejected", "hired")
+    class InterviewMode(models.TextChoices):
+        ONLINE = "online", "Online"
+        ONSITE = "onsite", "On site"
+        PHONE = "phone", "Phone"
 
     job = models.ForeignKey(
         "jobs.Job", on_delete=models.CASCADE, related_name="applications")
     candidate = models.ForeignKey(
         "accounts.Candidate", on_delete=models.CASCADE, related_name="applications")
     status = models.CharField(
-        max_length=15, choices=Status.choices, default=Status.APPLIED)
+        max_length=20, choices=Status.choices, default=Status.APPLIED)
     ats_score = models.FloatField(null=True, blank=True)
     applied_at = models.DateTimeField(auto_now_add=True)
     status_updated_at = models.DateTimeField(null=True, blank=True)
+    # Day 19 - a timestamp for each stage, set once when the stage is entered
+    shortlisted_at = models.DateTimeField(null=True, blank=True)
+    interview_scheduled_at = models.DateTimeField(null=True, blank=True)
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    selected_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    # Day 19 - interview details (when the interview takes place) and the internal rejection reason
+    interview_at = models.DateTimeField(null=True, blank=True)
+    interview_mode = models.CharField(max_length=10, choices=InterviewMode.choices, blank=True)
+    interview_details = models.CharField(max_length=500, blank=True)   # meeting link or address
+    rejection_reason = models.CharField(max_length=500, blank=True)    # never shown to candidates
     cover_note = models.TextField(blank=True, max_length=1000)
 
     # Day 18 - resume snapshot: a private copy of the resume as it was at the
@@ -81,8 +87,12 @@ class ApplicationEvent(models.Model):
     """One row per change of status. Application history = these rows in order."""
     application = models.ForeignKey(
         Application, on_delete=models.CASCADE, related_name="history")
-    from_status = models.CharField(max_length=15, blank=True)     # empty for the first row
-    to_status = models.CharField(max_length=15, choices=Application.Status.choices)
+    from_status = models.CharField(max_length=20, blank=True)     # empty for the first row
+    to_status = models.CharField(max_length=20, choices=Application.Status.choices)
+    # Day 19 - action log: what was done, from where, with which details
+    action = models.CharField(max_length=30, blank=True, db_index=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
     changed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="+")
@@ -91,7 +101,8 @@ class ApplicationEvent(models.Model):
 
     class Meta:
         ordering = ["created_at", "id"]
-        indexes = [models.Index(fields=["application", "created_at"], name="appevent_app_time_idx")]
+        indexes = [models.Index(fields=["application", "created_at"], name="appevent_app_time_idx"),
+                   models.Index(fields=["-created_at"], name="appevent_time_idx")]
 
     def __str__(self):
         return f"{self.application_id}: {self.from_status or '-'} -> {self.to_status}"
