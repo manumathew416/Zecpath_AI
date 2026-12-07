@@ -131,7 +131,7 @@ def _lock(application, expected_status=None):
 
 def change_status(application, to_status, user, *, ip=None, note="", reason="",
                   interview_at=None, interview_mode="", interview_details="",
-                  expected_status=None):
+                  expected_status=None, extra_metadata=None):
     """The single door for every status change (shortlist, reject, interview,
     select, withdraw and the generic 'move to' endpoint).
 
@@ -166,6 +166,7 @@ def change_status(application, to_status, user, *, ip=None, note="", reason="",
         if to_status == wf.INTERVIEW_SCHEDULED:
             _set_interview(application, interview_at, interview_mode, interview_details, fields, metadata)
 
+        metadata.update(extra_metadata or {})          # e.g. {"bulk": true} from the dashboard
         application.status = to_status
         application.status_updated_at = now
         setattr(application, STAGE_TIME_FIELD[to_status], now)

@@ -3,6 +3,8 @@ import django_filters
 
 from apps.core.filters import DateAfterFilter, DateBeforeFilter, RangeCheckedFilterSet
 
+from apps.jobs.filters import ChoiceInFilter
+
 from . import workflow as wf
 from .models import Application, ApplicationEvent
 
@@ -40,3 +42,25 @@ class ApplicationEventFilter(RangeCheckedFilterSet):
     class Meta:
         model = ApplicationEvent
         fields = ["application", "job", "changed_by", "action", "to_status"]
+
+
+class EmployerApplicantFilter(ApplicationFilter):
+    """Day 20 - candidate pipeline filters for employers.
+
+    ?status=applied,shortlisted      one or more ATS stages
+    ?job=12                          one of my jobs (another employer's job just gives an empty list)
+    ?experience_from=2&experience_to=5   candidate's years of experience
+    ?location=kochi  ?skill=django   candidate details
+    plus everything from ApplicationFilter (min_score, applied_after, interview_after ...)
+    """
+    status = ChoiceInFilter(choices=Application.Status.choices)
+    experience_from = django_filters.NumberFilter(field_name="candidate__experience_years", lookup_expr="gte", min_value=0)
+    experience_to = django_filters.NumberFilter(field_name="candidate__experience_years", lookup_expr="lte", min_value=0)
+    location = django_filters.CharFilter(field_name="candidate__location", lookup_expr="icontains")
+    skill = django_filters.CharFilter(field_name="candidate__skills", lookup_expr="icontains")
+
+    range_pairs = ApplicationFilter.range_pairs + [("experience_from", "experience_to")]
+
+    class Meta:
+        model = Application
+        fields = ["status", "job"]

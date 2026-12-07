@@ -19,7 +19,7 @@ from apps.core.permissions import IsAdmin
 
 from . import services
 from . import workflow as wf
-from .filters import ApplicationEventFilter, ApplicationFilter
+from .filters import ApplicationEventFilter, ApplicationFilter, EmployerApplicantFilter
 from .models import Application, ApplicationEvent
 from .serializers import (
     AdminEventSerializer, ApplicantSerializer, ApplicationDetailSerializer,
@@ -158,7 +158,7 @@ class JobApplicantsView(generics.ListAPIView):
     """
     serializer_class = ApplicantSerializer
     permission_classes = [IsEmployer]
-    filterset_class = ApplicationFilter
+    filterset_class = EmployerApplicantFilter
     search_fields = ["candidate__skills", "candidate__location", "candidate__user__email"]
     ordering_fields = ["ats_score", "applied_at", "status"]
     ordering = ["-applied_at", "-id"]

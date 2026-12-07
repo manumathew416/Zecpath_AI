@@ -1,5 +1,6 @@
 from django.urls import path
 
+from . import dashboard_views as dash
 from . import views
 
 urlpatterns = [
@@ -24,4 +25,13 @@ urlpatterns = [
     # admin audit log
     path("admin/application-events/", views.AdminApplicationEventsView.as_view(), name="admin-application-events"),
     path("employer/applications/<int:pk>/resume/", views.ApplicationResumeView.as_view(), name="application-resume"),
+    # Day 20 - employer dashboard
+    path("employer/dashboard/", dash.DashboardOverviewView.as_view(), name="dashboard"),
+    path("employer/dashboard/analytics/", dash.DashboardAnalyticsView.as_view(), name="dashboard-analytics"),
+    path("employer/dashboard/jobs/", dash.DashboardJobsView.as_view(), name="dashboard-jobs"),
+    path("employer/dashboard/jobs/<int:pk>/", dash.DashboardJobDetailView.as_view(), name="dashboard-job"),
+    path("employer/dashboard/jobs/<int:pk>/board/", dash.DashboardBoardView.as_view(), name="dashboard-board"),
+    path("employer/dashboard/jobs/<int:pk>/close-hiring/", dash.CloseHiringView.as_view(), name="dashboard-close-hiring"),
+    path("employer/dashboard/applicants/", dash.DashboardApplicantsView.as_view(), name="dashboard-applicants"),
+    path("employer/dashboard/applicants/bulk-status/", dash.BulkStatusView.as_view(), name="dashboard-bulk-status"),
 ]
